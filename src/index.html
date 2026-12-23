@@ -467,7 +467,7 @@ async function scan(){if(!running||busy)return;busy=true;$('status').textContent
 // Scan the selected pair on every requested timeframe, independently of the all-pairs selected-timeframe scan.
 let higherDone=0;for(const tf of ['1','3','5','15','30','60','D']){if(!running)break;if(tf===selectedTf)continue;try{let rows=await fetchCandles(chosen,tf);if(freshClosedCandle(rows,tf)){let z=analyze(rows,tickerBySymbol.get(chosen)||{},tf),key=signalKey(chosen,tf);if(z&&z.side!=='WAIT'&&(autoEnabled||(z.side==='LONG'&&buyEnabled)||(z.side==='SHORT'&&sellEnabled))){z.symbol=chosen;finalizeSignal(z,chosen);found.set(key,z);recordSignal(z,rows.at(-2)?.t||rows.at(-1).t,tf);}else found.delete(key);}else{found.delete(signalKey(chosen,tf));}}catch{failed++}higherDone++;}
 // Replace only the active scan timeframe across the pair universe; retain the selected pair's independent higher-timeframe cards.
-for(const key of [...signals.keys()])if(key.endsWith('|'+selectedTf))signals.delete(key);for(let [k,v] of found)signals.set(k,v);renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;$('last').textContent=new Date().toLocaleTimeString();$('status').textContent=`● ${running?'Scanner running':'Scan complete'} · ${done} pairs checked · ${higherDone}/3 higher timeframes checked · ${failed} data errors · price range ${fmt(minP)}–${maxP===Infinity?'no max':fmt(maxP)} USDT`; }catch(e){$('status').textContent='● '+e.message}finally{busy=false}}
+for(const key of [...signals.keys()])if(key.endsWith('|'+selectedTf))signals.delete(key);for(let [k,v] of found)signals.set(k,v);renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;$('last').textContent=new Date().toLocaleTimeString();$('status').textContent=`● ${running?'Scanner running':'Scan complete'} · ${done} pairs checked · ${higherDone}/6 additional timeframes checked · ${failed} data errors · price range ${fmt(minP)}–${maxP===Infinity?'no max':fmt(maxP)} USDT`; }catch(e){$('status').textContent='● '+e.message}finally{busy=false}}
 function positionStyle(x){const raw=String(x.traderType||'').toLowerCase();if(raw.includes('scalp'))return 'scalper';if(raw.includes('swing'))return 'swing';if(raw.includes('day'))return 'day';if(raw.includes('position'))return 'position';const tf=String(x.timeframe||'');return tf==='5'||tf==='3'||tf==='1'?'scalper':tf==='60'?'swing':tf==='15'||tf==='30'?'day':tf==='D'||tf==='W'?'position':'day';}
 function renderPositionCards(){
  const box=$('tradePositionCards');if(!box)return;
@@ -502,7 +502,7 @@ $('interval').onchange=()=>{if(running){clearInterval(timer);timer=setInterval(s
 if($('minPrice'))$('minPrice').onchange=()=>{if(running)scan()};if($('maxPrice'))$('maxPrice').onchange=()=>{if(running)scan()};
 
 // VX18 sniper runtime: explicit Bull/Bear mode state, closed-candle validation and protected target tracking.
-let buyEnabled=true, sellEnabled=true, autoEnabled=false;
+let buyEnabled=true, sellEnabled=true, autoEnabled=true;
 function setModeButtons(){
  const buy=$('buyMode'), sell=$('sellMode'), auto=$('autoMode');
  if(buy){buy.classList.toggle('active-buy',buyEnabled);buy.textContent=buyEnabled?'🐂 BULL · BUY ON':'🐂 BULL · BUY OFF';buy.onclick=()=>{buyEnabled=!buyEnabled;setModeButtons();if(running)scan()};}
@@ -541,6 +541,6 @@ $('csvExport')?.addEventListener('click',()=>{
  a.href=url;a.download='bybit-signal-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 
-renderStoredHistory();renderSheet();setModeButtons();renderTraderCards();loadMarkets().then(()=>{updateDaily();renderPairDirectory();startTickerRefresh();$('status').textContent='● '+allSymbols.length+' active USDT perpetual pairs loaded · live prices refreshing';setConnection('Live all-pair prices are refreshing from Bybit public REST. Press Start Bot to enable signal scanning and selected-pair WebSocket candles.','wait')}).catch(e=>{$('status').textContent='● Bybit unavailable: '+e.message;setConnection(e.message,'error')});
+renderStoredHistory();renderSheet();setModeButtons();renderTraderCards();loadMarkets().then(()=>{updateDaily();renderPairDirectory();startTickerRefresh();$('status').textContent='● '+allSymbols.length+' active USDT perpetual pairs loaded · starting automatic live scan';setConnection('Bybit market data loaded. Starting automatic scanner and live WebSocket connection…','connecting');start()}).catch(e=>{$('status').textContent='● Bybit unavailable: '+e.message;setConnection(e.message,'error')});
 renderTraderCards();renderStoredHistory();
 </script></body></html>
