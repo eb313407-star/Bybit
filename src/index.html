@@ -217,7 +217,9 @@ function adxValue(rows,p=14){
 function lastSafePct(value,price){return Number.isFinite(value)&&Number.isFinite(price)&&price>0?value/price*100:Infinity}
 function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
  // Ignore the currently-forming Bybit candle. Every decision uses closed OHLCV candles only.
- const rows=inputRows.length>60?inputRows.slice(0,-1):inputRows;
+ // Use only candles whose full interval has elapsed. Never rely on array length to decide whether the last bar is closed.
+ const intervalMs=timeframeMs(timeframe),now=Date.now();
+ const rows=inputRows.filter(x=>Number.isFinite(Number(x.t))&&Number(x.t)+intervalMs<=now+1000);
  const c=rows.map(x=>Number(x.c)),v=rows.map(x=>Number(x.v));
  if(c.length<60||c.some(x=>!Number.isFinite(x)||x<=0)||v.some(x=>!Number.isFinite(x)))return null;
  const e20=ema(c,20),e50=ema(c,50),e200=ema(c,200),e12=ema(c,12),e26=ema(c,26),macd=e12.map((x,i)=>x-e26[i]),macdSignal=ema(macd,9);
@@ -232,14 +234,20 @@ function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
  const retracementPct=retracePct(prev,cur);
  const bullEngulf=cur.c>cur.o&&prev.c<prev.o&&cur.o<=prev.c&&cur.c>=prev.o;
  const bearEngulf=cur.c<cur.o&&prev.c>prev.o&&cur.o>=prev.c&&cur.c<=prev.o;
- const bullCandle=cur.c>cur.o&&bodyRatio>=.25&&(closeLocation>=.62||bullEngulf||lowerWick>=.48);
- const bearCandle=cur.c<cur.o&&bodyRatio>=.25&&(closeLocation<=.38||bearEngulf||upperWick>=.48);
+ // Strict candle confirmation: strong body + close near the directional extreme,
+ // or a decisive rejection candle. A long wick alone is never a signal.
+ const bullImpulse=cur.c>cur.o&&bodyRatio>=.55&&closeLocation>=.72&&upperWick<=.18;
+ const bearImpulse=cur.c<cur.o&&bodyRatio>=.55&&closeLocation<=.28&&lowerWick<=.18;
+ const bullRejection=cur.c>cur.o&&bodyRatio>=.35&&closeLocation>=.65&&lowerWick>=.50&&upperWick<=.20;
+ const bearRejection=cur.c<cur.o&&bodyRatio>=.35&&closeLocation<=.35&&upperWick>=.50&&lowerWick<=.20;
+ const bullCandle=bullImpulse||bullRejection||(bullEngulf&&bodyRatio>=.45&&closeLocation>=.65&&upperWick<=.25);
+ const bearCandle=bearImpulse||bearRejection||(bearEngulf&&bodyRatio>=.45&&closeLocation<=.35&&lowerWick<=.25);
  // Keep the long-term EMA as a bias check, but do not require a perfect 20/50/200 stack.
  // The previous all-or-nothing stack + RSI + POC + structure conjunction suppressed nearly every setup.
  const trendUp=e20.at(-1)>e50.at(-1)&&last>e20.at(-1)&&e50.at(-1)>=e200.at(-1)*.995;
  const trendDown=e20.at(-1)<e50.at(-1)&&last<e20.at(-1)&&e50.at(-1)<=e200.at(-1)*1.005;
  const macdUp=macd.at(-1)>macdSignal.at(-1),macdDown=macd.at(-1)<macdSignal.at(-1);
- const volAvg=v.slice(-21,-1).reduce((x,y)=>x+y,0)/Math.max(1,v.slice(-21,-1).length),volumeOK=v.at(-1)>=volAvg*.65;
+ const volAvg=v.slice(-21,-1).reduce((x,y)=>x+y,0)/Math.max(1,v.slice(-21,-1).length),volumeOK=volAvg>0&&v.at(-1)>=volAvg*.80;
  const bid=Number(market.bid1Price),ask=Number(market.ask1Price),mid=bid>0&&ask>0?(bid+ask)/2:last;
  const spreadPct=bid>0&&ask>=bid?((ask-bid)/mid)*100:Infinity;
  const estimatedSlippagePct=Number.isFinite(spreadPct)?spreadPct/2+Math.min(.02,(a/last)*100*.05):Infinity;
@@ -254,8 +262,8 @@ function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
  const longScore=bullLayers.filter(Boolean).length,shortScore=bearLayers.filter(Boolean).length;
  // Require directional trend, momentum, execution quality, safe volatility and at least 3/5 confluence layers.
  // Structure OR POC alignment is required; HIGH/EXTREME volatility is always rejected.
- const longValid=trendUp&&trendStrong&&(macdUp||bullCandle)&&rv>=42&&rv<=80&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&(structureUp||pocBull)&&longScore>=3;
- const shortValid=trendDown&&trendStrong&&(macdDown||bearCandle)&&rv>=20&&rv<=58&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&(structureDown||pocBear)&&shortScore>=3;
+ const longValid=bullCandle&&trendUp&&trendStrong&&macdUp&&rv>=45&&rv<=72&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&structureUp&&pocBull&&longScore>=4;
+ const shortValid=bearCandle&&trendDown&&trendStrong&&macdDown&&rv>=28&&rv<=55&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&structureDown&&pocBear&&shortScore>=4;
  const side=longValid?'LONG':shortValid?'SHORT':'WAIT',layers=longScore>=shortScore?bullLayers:bearLayers;
  const structureLabel=[structure.hh?'HH':null,structure.hl?'HL':null,structure.lh?'LH':null,structure.ll?'LL':null,structure.bosUp?'BOS↑':null,structure.bosDown?'BOS↓':null,structure.chochUp?'CHOCH↑':null,structure.chochDown?'CHOCH↓':null].filter(Boolean).join(' / ')||structure.state;
  const diagnostics={structure:structureLabel,structureState:structure.state,poc:poc.price,pocSlope:poc.slope,trend:trendUp?'BULLISH':trendDown?'BEARISH':'MIXED',adx:adx.adx,spreadPct,estimatedSlippagePct,bodyRatio,bodyPct:cm.bodyPct,upperWickPct:cm.upperWickPct,lowerWickPct:cm.lowerWickPct,retracementPct,closeLocation,volatility,volatilityPct:atrPct,volatilityRatio,timeframe:String(timeframe)};
