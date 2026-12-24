@@ -303,16 +303,55 @@ function renderPairDirectory(){
 }
 function finalizeSignal(z,symbol){
  const t=tickerBySymbol.get(symbol),isLong=z.side==='LONG',pivot=z.sneakyPivot&&z.sneakyPivot.side===z.side?z.sneakyPivot:null;
- const entry=pivot?Number(pivot.entry):Number(t?.lastPrice||z.price);let chart=z.chartPlan;
- let risk=pivot?Number(pivot.risk):(chart?(isLong?entry-chart.stop:chart.stop-entry):Math.max(Number(z.atr||entry*.004)*1.5,entry*.002));
- if(!Number.isFinite(risk)||risk<=0||(!pivot&&risk>entry*.02)){chart=null;risk=Math.min(Math.max(Number(z.atr||entry*.004)*1.5,entry*.002),entry*.02);}
- const mode=$('targetMode')?.value||'r';let tp1Distance=risk,tp2Distance=risk*2;
- if(mode==='fixed'&&!pivot){const pct=Math.max(.01,Number($('fixedTargetPct')?.value)||.40);tp1Distance=Math.max(risk,entry*pct/100);tp2Distance=tp1Distance*2;}
- if(mode==='equity'&&!pivot){const equity=Math.max(1,Number($('referenceEquity')?.value)||1000),gainPct=Math.max(.01,Number($('equityTargetPct')?.value)||.50),qty=Math.max(.000001,Number($('lotSize')?.value)||.01),desiredMove=(equity*gainPct/100)/qty;tp1Distance=Math.max(risk,Math.min(desiredMove,entry*.05));tp2Distance=tp1Distance*2;z.equityTargetCapped=desiredMove>entry*.05;}
- z.price=entry;z.entry=entry;z.riskDistance=risk;z.sl=pivot?pivot.stop:(chart?chart.stop:entry+(isLong?-risk:risk));
- z.tp1=pivot?pivot.tp1:(mode==='r'&&chart?(isLong?Math.max(chart.tp1,entry+risk):Math.min(chart.tp1,entry-risk)):entry+(isLong?tp1Distance:-tp1Distance));
- z.tp2=pivot?pivot.tp2:(mode==='r'&&chart?(isLong?Math.max(chart.tp2,entry+risk*2):Math.min(chart.tp2,entry-risk*2)):entry+(isLong?tp2Distance:-tp2Distance));
- z.targetSource=pivot?pivot.source:(chart?'Confirmed swing + Fibonacci':'ATR risk multiple');z.signalAt=Date.now();z.sideLabel=isLong?'🐂 BULL · BUY':'🐻 BEAR · SELL';z.targetMode=pivot?'sneaky-pivot':mode;return z;
+ const live=Number(t?.lastPrice||z.price),entry=pivot?Number(pivot.entry):live;
+ if(!Number.isFinite(entry)||entry<=0)throw Error('Invalid sniper entry');
+ const chart=z.chartPlan||null,atrValue=Math.max(Number(z.atr)||entry*.004,entry*.0005);
+ // Preserve the structural invalidation level, but reject stops that are on the wrong side or excessively wide.
+ let stop=pivot?Number(pivot.stop):chart?Number(chart.stop):Number(z.sl);
+ let risk=isLong?entry-stop:stop-entry;
+ if(!Number.isFinite(risk)||risk<=0||risk>atrValue*2.5){
+  stop=entry+(isLong?-1:1)*Math.min(atrValue*1.5,entry*.02);
+  risk=Math.abs(entry-stop);
+ }
+ // Add a small ATR-based safety buffer outside the invalidation level.
+ const stopBuffer=Math.min(atrValue*.08,entry*.0005);
+ stop=isLong?stop-stopBuffer:stop+stopBuffer;
+ risk=Math.abs(entry-stop);
+ if(!(risk>0&&risk<=entry*.02))throw Error('Sniper risk distance outside safety bounds');
+ const spreadPct=Number(z.spreadPct),slipPct=Number(z.estimatedSlippagePct);
+ const executionCost=entry*((Number.isFinite(spreadPct)?spreadPct/100:0)+(Number.isFinite(slipPct)?slipPct/100:0));
+ const costR=executionCost/Math.max(risk,entry*1e-8);
+ // Structural targets are preferred only when they offer sufficient net reward after estimated execution costs.
+ const raw1=Number(pivot?.tp1??chart?.tp1),raw2=Number(pivot?.tp2??chart?.tp2);
+ const directional1=Number.isFinite(raw1)&&(isLong?raw1>entry:raw1<entry);
+ const directional2=Number.isFinite(raw2)&&(isLong?raw2>entry:raw2<entry);
+ const netR1=directional1?(Math.abs(raw1-entry)-executionCost)/risk:0;
+ const netR2=directional2?(Math.abs(raw2-entry)-executionCost)/risk:0;
+ const mode=$('targetMode')?.value||'r';
+ let tp1R=1.25,tp2R=2.25;
+ if(mode==='fixed'&&!pivot){
+  const pct=Math.max(.01,Number($('fixedTargetPct')?.value)||.40);
+  tp1R=Math.max(1.25,entry*pct/100/risk);tp2R=Math.max(2.25,tp1R*1.8);
+ }else if(mode==='equity'&&!pivot){
+  const equity=Math.max(1,Number($('referenceEquity')?.value)||1000),gainPct=Math.max(.01,Number($('equityTargetPct')?.value)||.50),qty=Math.max(.000001,Number($('lotSize')?.value)||.01);
+  const desiredMove=(equity*gainPct/100)/qty;
+  tp1R=Math.max(1.25,Math.min(desiredMove/risk,entry*.05/risk));tp2R=Math.max(2.25,tp1R*1.8);
+  z.equityTargetCapped=desiredMove>entry*.05;
+ }
+ // Do not force an unrealistic structural target: fall back to risk multiples when the level is too close.
+ const useStructural1=directional1&&netR1>=1.15;
+ const useStructural2=directional2&&netR2>=2.0&&(!directional1||raw2!==raw1);
+ let tp1=useStructural1?raw1:entry+(isLong?1:-1)*risk*tp1R;
+ let tp2=useStructural2?raw2:entry+(isLong?1:-1)*risk*tp2R;
+ // Enforce correct target ordering and minimum reward after estimated spread/slippage.
+ if(isLong){tp1=Math.max(tp1,entry+risk*1.25+executionCost);tp2=Math.max(tp2,tp1+risk*.75);}
+ else{tp1=Math.min(tp1,entry-risk*1.25-executionCost);tp2=Math.min(tp2,tp1-risk*.75);}
+ const rr1=(Math.abs(tp1-entry)-executionCost)/risk,rr2=(Math.abs(tp2-entry)-executionCost)/risk;
+ if(!(rr1>=1.15&&rr2>=2.0))throw Error('Targets do not meet minimum net reward-to-risk');
+ z.price=entry;z.entry=entry;z.riskDistance=risk;z.sl=stop;z.tp1=tp1;z.tp2=tp2;
+ z.netRR1=Number(rr1.toFixed(2));z.netRR2=Number(rr2.toFixed(2));z.executionCost=executionCost;
+ z.targetSource=(useStructural1||useStructural2)?'Structure + cost-adjusted R targets':'Cost-adjusted ATR risk multiples';
+ z.signalAt=Date.now();z.sideLabel=isLong?'🐂 BULL · BUY':'🐻 BEAR · SELL';z.targetMode='sniper-cost-adjusted';return z;
 }
 function paintTicker(t){let s=$('pair').value;let pct=Number(t.price24hPcnt)*100;$('livePrice').textContent=s+' · '+fmt(+t.lastPrice);$('change24').textContent=(pct>=0?'+':'')+pct.toFixed(2)+'%';$('change24').className=pct>=0?'positive':'negative';$('highlow').textContent=fmt(+t.highPrice24h)+' / '+fmt(+t.lowPrice24h);$('volume24').textContent=compact(+t.volume24h)+' '+s.replace('USDT','');$('funding').textContent=t.fundingRate!=null?(Number(t.fundingRate)*100).toFixed(4)+'%':'—';$('dailyTurnover').textContent=fmt(+t.lastPrice)+' USDT';$('last').textContent=new Date().toLocaleTimeString()}
 function setConnection(message,state='wait'){
