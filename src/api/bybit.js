@@ -4,6 +4,7 @@ const ALLOWED_PATHS = new Set([
   '/v5/market/kline'
 ]);
 const UPSTREAMS = ['https://api.bybit.com', 'https://api.bytick.com'];
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 module.exports = async function (req, res) {
   if (req.method !== 'GET') {
@@ -34,46 +35,75 @@ module.exports = async function (req, res) {
 
   const errors = [];
   for (const base of UPSTREAMS) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8500);
-    try {
-      const upstream = await fetch(base + parsed.pathname + parsed.search, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'VX18-Public-Market-Data/1.1'
-        },
-        cache: 'no-store',
-        signal: controller.signal
-      });
-      const body = await upstream.text();
-      if (!upstream.ok) {
-        errors.push(base + ' returned HTTP ' + upstream.status);
-        continue;
+    // Retry transient throttling and server errors before switching hosts.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const upstream = await fetch(base + parsed.pathname + parsed.search, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'VX18-Public-Market-Data/1.2'
+          },
+          cache: 'no-store',
+          signal: controller.signal
+        });
+
+        if (upstream.status === 429 || upstream.status >= 500) {
+          const retryAfter = Number(upstream.headers.get('retry-after'));
+          const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 5000)
+            : Math.min(500 * (2 ** attempt), 2500);
+          errors.push(base + ' returned HTTP ' + upstream.status + ' (attempt ' + (attempt + 1) + ')');
+          if (attempt < 2) {
+            await sleep(waitMs);
+            continue;
+          }
+          break;
+        }
+
+        const body = await upstream.text();
+        if (!upstream.ok) {
+          errors.push(base + ' returned HTTP ' + upstream.status);
+          break;
+        }
+
+        let payload;
+        try { payload = JSON.parse(body); }
+        catch (_) {
+          errors.push(base + ' returned invalid JSON');
+          break;
+        }
+
+        if (payload.retCode === 10006 || payload.retCode === 10018) {
+          errors.push(base + ' returned rate-limit code ' + payload.retCode);
+          if (attempt < 2) {
+            await sleep(Math.min(500 * (2 ** attempt), 2500));
+            continue;
+          }
+          break;
+        }
+        if (payload.retCode !== 0) {
+          errors.push(base + ' returned ' + (payload.retMsg || ('retCode ' + payload.retCode)));
+          break;
+        }
+
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.status(200).json(payload);
+      } catch (error) {
+        errors.push(base + ': ' + (error && error.name === 'AbortError' ? 'request timed out' : String(error && error.message || error)));
+        break;
+      } finally {
+        clearTimeout(timeout);
       }
-      let payload;
-      try { payload = JSON.parse(body); }
-      catch (_) {
-        errors.push(base + ' returned invalid JSON');
-        continue;
-      }
-      if (payload.retCode !== 0) {
-        errors.push(base + ' returned ' + (payload.retMsg || ('retCode ' + payload.retCode)));
-        continue;
-      }
-      res.setHeader('Cache-Control', 'no-store, max-age=0');
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      return res.status(200).json(payload);
-    } catch (error) {
-      errors.push(base + ': ' + (error && error.name === 'AbortError' ? 'request timed out' : String(error && error.message || error)));
-    } finally {
-      clearTimeout(timeout);
     }
   }
 
   res.setHeader('Cache-Control', 'no-store');
   return res.status(502).json({
     retCode: 1,
-    retMsg: 'Both Bybit market-data upstreams are unreachable from the server. ' + errors.join(' | ')
+    retMsg: 'Both Bybit market-data upstreams failed after retrying transient errors. ' + errors.join(' | ')
   });
 };
