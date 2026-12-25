@@ -435,7 +435,26 @@ function scheduleReconnect(){
  const wait=reconnectDelay;reconnectDelay=Math.min(reconnectDelay*2,30000);
  reconnectTimer=setTimeout(()=>{reconnectTimer=null;if(running)connectSocket()},wait);
 }
-async function fetchCandles(symbol,interval=$('tf').value){let r=await api(`/v5/market/kline?category=linear&symbol=${symbol}&interval=${interval}&limit=300`);return r.list.slice().reverse().map(x=>({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]}))}
+async function fetchCandles(symbol,interval=$('tf').value){
+ const path=`/v5/market/kline?category=linear&symbol=${symbol}&interval=${interval}&limit=300`;
+ let lastError;
+ for(let attempt=0;attempt<3;attempt++){
+  try{
+   const r=await api(path);
+   if(!r||!Array.isArray(r.list)||r.list.length<30)throw Error('Incomplete candle response for '+symbol+' ('+(r?.list?.length||0)+' rows)');
+   const rows=r.list.map(x=>({t:Number(x[0]),o:Number(x[1]),h:Number(x[2]),l:Number(x[3]),c:Number(x[4]),v:Number(x[5])}));
+   if(rows.some(x=>![x.t,x.o,x.h,x.l,x.c,x.v].every(Number.isFinite)||x.h<x.l||x.h<Math.max(x.o,x.c)||x.l>Math.min(x.o,x.c)))throw Error('Malformed candle values for '+symbol);
+   return rows.reverse();
+  }catch(e){
+   lastError=e;
+   const message=String(e?.message||e);
+   const retryable=/429|too many|10006|rate.?limit|HTTP 5\d\d|timed out|network|fetch failed|Incomplete candle response/i.test(message);
+   if(!retryable||attempt===2)break;
+   await sleep(700*(attempt+1));
+  }
+ }
+ throw lastError||Error('Unable to fetch candles for '+symbol);
+}
 function saveRecords(){localStorage.setItem('bybitSignalRecords',JSON.stringify(tradeRecords.slice(-500)));renderPerformance()}
 function renderPerformance(){let w=tradeRecords.filter(x=>x.result==='TP1'||x.result==='TP2').length,l=tradeRecords.filter(x=>x.result==='SL').length,p=tradeRecords.filter(x=>x.result==='PENDING'||x.result==='TP1').length;$('wins').textContent=w;$('losses').textContent=l;$('pending').textContent=p;$('winrate').textContent=(w+l)?(100*w/(w+l)).toFixed(1)+'%':'—'}
 async function telegramSend(message){let token=$('tgToken').value.trim(),chat=$('tgChat').value.trim();if(!token||!chat)throw Error('Enter both Telegram bot token and chat ID');let r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(token)+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:message})});let j=await r.json();if(!j.ok)throw Error(j.description||'Telegram send failed');return j}
@@ -538,11 +557,7 @@ async function scan(){
     const item=list[index++];
     try{
      let rows;
-     try{rows=await fetchCandles(item.symbol,selectedTf)}
-     catch(e){
-      if(/429|too many|10006|rate limit/i.test(String(e.message))){await sleep(1200);rows=await fetchCandles(item.symbol,selectedTf)}
-      else throw e;
-     }
+     rows=await fetchCandles(item.symbol,selectedTf);
      if(!running)break;
      if(freshClosedCandle(rows,selectedTf)){
       const z=analyze(rows,tickerBySymbol.get(item.symbol)||{},selectedTf);
@@ -563,10 +578,10 @@ async function scan(){
      for(const [k,v] of found)signals.set(k,v);
      renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;
     }
-    await sleep(500);
+    await sleep(650);
    }
   }
-  await Promise.all(Array.from({length:4},()=>worker()));
+  await Promise.all(Array.from({length:3},()=>worker()));
   if(!running)return;
   // Also refresh the selected pair's independent timeframes for the four trading styles.
   let higherDone=0;
