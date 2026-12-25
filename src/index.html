@@ -516,11 +516,85 @@ async function scanTraderStyles(symbol=$('pair').value){
  }finally{traderScanBusy=false;}
 }
 async function scanSymbol(symbol,fromWs=false){if(!running)return;try{const tf=String($('tf').value),key=signalKey(symbol,tf);let rows=await fetchCandles(symbol,tf);if(!freshClosedCandle(rows,tf))return;let z=analyze(rows,tickerBySymbol.get(symbol)||{},tf);if(!z)return;if(z.side==='WAIT'||(!autoEnabled&&!(z.side==='LONG'&&buyEnabled)&&!(z.side==='SHORT'&&sellEnabled))){signals.delete(key)}else{z.symbol=symbol;finalizeSignal(z,symbol);signals.set(key,z);recordSignal(z,z.candleTime||rows.at(-2)?.t||rows.at(-1).t,tf);if(symbol===$('pair').value&&z.layers){['l1','l2','l3','l4','l5'].forEach((id,i)=>$(id).textContent=z.layers[i]?'PASS':'CHECK');}}renderSignals()}catch(e){if(!fromWs)$('status').textContent='● Scan issue: '+e.message}}
-async function scan(){if(!running||busy)return;busy=true;$('status').textContent='● Scanning Bybit candles…';try{if(!allSymbols.length)await loadMarkets();let tickers=await api('/v5/market/tickers?category=linear');for(let t of tickers.list)tickerBySymbol.set(t.symbol,t);updateDaily();updateOutcomes();scanTraderStyles($('pair').value);let chosen=$('pair').value,selectedTf=String($('tf').value),minP=Math.max(0,Number($('minPrice')?.value)||0),maxP=Number($('maxPrice')?.value)||Infinity,list=allSymbols.filter(x=>{let p=Number(tickerBySymbol.get(x.symbol)?.lastPrice||x.ticker?.lastPrice);return p>=minP&&p<=maxP});let done=0,failed=0,index=0,found=new Map();async function worker(){while(index<list.length&&running){let item=list[index++];try{let rows=await fetchCandles(item.symbol,selectedTf);if(!running)break;if(freshClosedCandle(rows,selectedTf)){let z=analyze(rows,tickerBySymbol.get(item.symbol)||{},selectedTf);if(item.symbol===chosen&&z?.layers){['l1','l2','l3','l4','l5'].forEach((id,i)=>$(id).textContent=z.layers[i]?'PASS':'CHECK');}if(z&&z.side!=='WAIT'&&(autoEnabled||(z.side==='LONG'&&buyEnabled)||(z.side==='SHORT'&&sellEnabled))){z.symbol=item.symbol;z.turnover=item.turnover;finalizeSignal(z,item.symbol);found.set(signalKey(item.symbol,selectedTf),z);recordSignal(z,z.candleTime||rows.at(-2)?.t||rows.at(-1).t,selectedTf);}}}catch(e){failed++;if(failed<=3)console.warn('Pair scan failed',item.symbol,e)}done++;$('scanned').textContent=done.toLocaleString();await sleep(700)}}await Promise.all(Array.from({length:6},()=>worker()));if(!running)return;
-// Scan the selected pair on every requested timeframe, independently of the all-pairs selected-timeframe scan.
-let higherDone=0;for(const tf of ['1','3','5','15','30','60','D']){if(!running)break;if(tf===selectedTf)continue;try{let rows=await fetchCandles(chosen,tf);if(freshClosedCandle(rows,tf)){let z=analyze(rows,tickerBySymbol.get(chosen)||{},tf),key=signalKey(chosen,tf);if(z&&z.side!=='WAIT'&&(autoEnabled||(z.side==='LONG'&&buyEnabled)||(z.side==='SHORT'&&sellEnabled))){z.symbol=chosen;finalizeSignal(z,chosen);found.set(key,z);recordSignal(z,z.candleTime||rows.at(-2)?.t||rows.at(-1).t,tf);}else found.delete(key);}else{found.delete(signalKey(chosen,tf));}}catch{failed++}higherDone++;}
-// Replace only the active scan timeframe across the pair universe; retain the selected pair's independent higher-timeframe cards.
-for(const key of [...signals.keys()])if(key.endsWith('|'+selectedTf))signals.delete(key);for(let [k,v] of found)signals.set(k,v);renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;$('last').textContent=new Date().toLocaleTimeString();$('status').textContent=`● ${running?'Scanner running':'Scan complete'} · ${done} pairs checked · ${higherDone}/6 additional timeframes checked · ${failed} data errors · price range ${fmt(minP)}–${maxP===Infinity?'no max':fmt(maxP)} USDT`; }catch(e){$('status').textContent='● '+e.message}finally{busy=false}}
+async function scan(){
+ if(!running||busy)return;
+ busy=true;
+ $('status').textContent='● Preparing live candle scan…';
+ let done=0,failed=0,index=0,found=new Map(),list=[];
+ try{
+  if(!allSymbols.length)await loadMarkets();
+  const tickers=await api('/v5/market/tickers?category=linear');
+  for(const t of tickers.list||[])tickerBySymbol.set(t.symbol,t);
+  updateDaily();updateOutcomes();
+  const chosen=$('pair').value,selectedTf=String($('tf').value);
+  const minP=Math.max(0,Number($('minPrice')?.value)||0),maxP=Number($('maxPrice')?.value)||Infinity;
+  list=allSymbols.filter(x=>{const p=Number(tickerBySymbol.get(x.symbol)?.lastPrice||x.ticker?.lastPrice);return p>=minP&&p<=maxP;});
+  $('scanned').textContent='0';
+  $('status').textContent='● Scanning '+list.length+' USDT perpetual pairs · '+selectedTf+'m candles…';
+  scanTraderStyles(chosen);
+  async function worker(){
+   while(index<list.length&&running){
+    const item=list[index++];
+    try{
+     let rows;
+     try{rows=await fetchCandles(item.symbol,selectedTf)}
+     catch(e){
+      if(/429|too many|10006|rate limit/i.test(String(e.message))){await sleep(1200);rows=await fetchCandles(item.symbol,selectedTf)}
+      else throw e;
+     }
+     if(!running)break;
+     if(freshClosedCandle(rows,selectedTf)){
+      const z=analyze(rows,tickerBySymbol.get(item.symbol)||{},selectedTf);
+      if(item.symbol===chosen&&z?.layers)['l1 l2 l3 l4 l5'.split(' ')].forEach((id,i)=>$(id).textContent=z.layers[i]?'PASS':'CHECK');
+      if(z&&z.side!=='WAIT'&&(autoEnabled||(z.side==='LONG'&&buyEnabled)||(z.side==='SHORT'&&sellEnabled))){
+       z.symbol=item.symbol;z.turnover=item.turnover;finalizeSignal(z,item.symbol);
+       found.set(signalKey(item.symbol,selectedTf),z);
+       recordSignal(z,z.candleTime||rows.at(-2)?.t||rows.at(-1).t,selectedTf);
+      }
+     }
+    }catch(e){failed++;if(failed<=5)console.warn('Pair scan failed',item.symbol,e)}
+    done++;
+    $('scanned').textContent=done.toLocaleString();
+    if(done%12===0||done===list.length){
+     $('status').textContent='● Scanning Bybit candles · '+done+'/'+list.length+' pairs · '+found.size+' setups · '+failed+' data errors';
+     // Publish partial results while the remaining pairs are still being scanned.
+     for(const key of [...signals.keys()])if(key.endsWith('|'+selectedTf))signals.delete(key);
+     for(const [k,v] of found)signals.set(k,v);
+     renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;
+    }
+    await sleep(500);
+   }
+  }
+  await Promise.all(Array.from({length:8},()=>worker()));
+  if(!running)return;
+  // Also refresh the selected pair's independent timeframes for the four trading styles.
+  let higherDone=0;
+  for(const tf of ['1','3','5','15','30','60','D']){
+   if(!running)break;
+   if(tf===selectedTf)continue;
+   try{
+    const rows=await fetchCandles(chosen,tf);
+    if(freshClosedCandle(rows,tf)){
+     const z=analyze(rows,tickerBySymbol.get(chosen)||{},tf),key=signalKey(chosen,tf);
+     if(z&&z.side!=='WAIT'&&(autoEnabled||(z.side==='LONG'&&buyEnabled)||(z.side==='SHORT'&&sellEnabled))){
+      z.symbol=chosen;finalizeSignal(z,chosen);found.set(key,z);
+      recordSignal(z,z.candleTime||rows.at(-2)?.t||rows.at(-1).t,tf);
+     }else found.delete(key);
+    }else found.delete(signalKey(chosen,tf));
+   }catch(e){failed++;console.warn('Selected timeframe scan failed',tf,e)}
+   higherDone++;
+  }
+  if(!running)return;
+  for(const key of [...signals.keys()])if(key.endsWith('|'+selectedTf))signals.delete(key);
+  for(const [k,v] of found)signals.set(k,v);
+  renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;
+  $('last').textContent=new Date().toLocaleTimeString();
+  $('status').textContent='● Scan complete · '+done+'/'+list.length+' pairs · '+higherDone+'/6 extra timeframes · '+signals.size+' active setups · '+failed+' data errors';
+ }catch(e){
+  $('status').textContent='● Scan issue: '+e.message;
+  console.error('VX18 scan failed',e);
+ }finally{busy=false}
+}
 function positionStyle(x){const raw=String(x.traderType||'').toLowerCase();if(raw.includes('scalp'))return 'scalper';if(raw.includes('swing'))return 'swing';if(raw.includes('day'))return 'day';if(raw.includes('position'))return 'position';const tf=String(x.timeframe||'');return tf==='5'||tf==='3'||tf==='1'?'scalper':tf==='60'?'swing':tf==='15'||tf==='30'?'day':tf==='D'||tf==='W'?'position':'day';}
 let positionVisibleCount=9;
 function renderPositionCards(){
