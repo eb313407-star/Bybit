@@ -519,6 +519,7 @@ async function scanSymbol(symbol,fromWs=false){if(!running)return;try{const tf=S
 async function scan(){
  if(!running||busy)return;
  busy=true;
+ $('statusBadge').textContent='RUNNING · SCANNING';
  $('status').textContent='● Preparing live candle scan…';
  let done=0,failed=0,index=0,found=new Map(),list=[];
  try{
@@ -565,7 +566,7 @@ async function scan(){
     await sleep(500);
    }
   }
-  await Promise.all(Array.from({length:8},()=>worker()));
+  await Promise.all(Array.from({length:4},()=>worker()));
   if(!running)return;
   // Also refresh the selected pair's independent timeframes for the four trading styles.
   let higherDone=0;
@@ -590,6 +591,7 @@ async function scan(){
   renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;
   $('last').textContent=new Date().toLocaleTimeString();
   $('status').textContent='● Scan complete · '+done+'/'+list.length+' pairs · '+higherDone+'/6 extra timeframes · '+signals.size+' active setups · '+failed+' data errors';
+  $('statusBadge').textContent='RUNNING · LIVE SCAN';
  }catch(e){
   $('status').textContent='● Scan issue: '+e.message;
   console.error('VX18 scan failed',e);
@@ -619,7 +621,7 @@ function renderPositionCards(){
  }).join('');
 }
 function renderSignals(){let arr=[...signals.values()].filter(x=>['LOW','NORMAL'].includes(String(x.volatility||'').toUpperCase())).sort((a,b)=>b.score-a.score);$('count').textContent='('+arr.length+')';renderPositionCards();$('active').textContent=arr.length;$('signals').innerHTML=arr.length?arr.map(x=>{let p=+(tickerBySymbol.get(x.symbol)?.lastPrice||x.price);return `<tr><td><b>${x.symbol}</b><small class="muted" style="display:block">${x.structure||x.structureState||'MIXED'} · ${x.trend||'—'} · FIB ${x.chartPlan?.fibZone||'—'} · POC ${fmt(x.poc)} · ADX ${Number(x.adx||0).toFixed(1)}</small></td><td><span class="tag ${x.side.toLowerCase()}">${x.side==='LONG'?'🐂 BULL · BUY':'🐻 BEAR · SELL'}</span></td><td>${fmt(p)}</td><td>${fmt(x.entry)}</td><td>${fmt(x.sl)}</td><td>${fmt(x.tp1)}</td><td>${fmt(x.tp2)}</td><td>Volatility: ${x.volatility==='LOW'?'Low':'Normal'}</td><td>${x.rsi.toFixed(1)}</td><td>${x.score}%</td></tr>`}).join(''):'<tr><td colspan="10" class="wait">No qualifying setups for this selection.</td></tr>'}
-async function start(){if(running)return;running=true;setModeButtons();$('start').disabled=true;$('stop').disabled=false;$('status').textContent='● Starting Bybit connection…';setConnection('Loading Bybit instruments and market prices…','connecting');try{if(!allSymbols.length)await loadMarkets();connectSocket();await scan();if(running){timer=setInterval(scan,Number($('interval').value)*60000);$('status').textContent='● Scanner running · live market feed active';$('statusBadge').textContent='RUNNING · LIVE SCAN'}}catch(e){$('status').textContent='● Start failed: '+e.message;setConnection(e.message,'error');stop()}}
+async function start(){if(running)return;running=true;setModeButtons();$('start').disabled=true;$('stop').disabled=false;$('statusBadge').textContent='RUNNING · STARTING';$('status').textContent='● Starting Bybit connection…';setConnection('Loading Bybit instruments and market prices…','connecting');try{if(!allSymbols.length)await loadMarkets();connectSocket();$('statusBadge').textContent='RUNNING · SCANNING';clearInterval(timer);timer=setInterval(()=>{if(running&&!busy)scan()},Number($('interval').value)*60000);await scan();if(running){$('status').textContent='● Scanner running · live market feed active';$('statusBadge').textContent='RUNNING · LIVE SCAN'}}catch(e){$('status').textContent='● Start failed: '+e.message;setConnection(e.message,'error');stop()}}
 function stop(){running=false;$('statusBadge').textContent='STOPPED · IDLE';clearInterval(timer);timer=null;reconnectDelay=2000;closeSocket();$('start').disabled=false;$('stop').disabled=true;$('status').textContent='● Stopped by user';setConnection('Stopped. Press Start Bot to reconnect to Bybit.','wait')}
 $('start').onclick=start;$('stop').onclick=stop;
 window.addEventListener('offline',()=>{setConnection('Device went offline. Waiting for internet access…','error')});
