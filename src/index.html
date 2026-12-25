@@ -371,6 +371,7 @@ function closeSocket(){
  if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}
  if(ws){try{ws.onclose=null;ws.onerror=null;ws.close(1000,'User stopped')}catch{}ws=null}
  if(window.wsHeartbeat){clearInterval(window.wsHeartbeat);window.wsHeartbeat=null}
+ if(window.wsWatchdog){clearInterval(window.wsWatchdog);window.wsWatchdog=null}
  $('feedState').textContent='Disconnected';
 }
 function connectSocket(){
@@ -383,18 +384,20 @@ function connectSocket(){
  const thisWs=ws;
  thisWs.onopen=()=>{
   if(ws!==thisWs)return;
-  wsOpenedAt=Date.now();reconnectDelay=2000;
-  setConnection('WebSocket opened. Sending subscriptions for '+selected+' ticker and '+$('tf').value+'m candles…','connecting');
+  wsOpenedAt=Date.now();lastWsDataAt=0;reconnectDelay=2000;
+  setConnection('WebSocket transport open. Sending subscriptions for '+selected+' ticker and '+$('tf').value+'m candles…','connecting');
   const args=['tickers.'+selected,'kline.'+$('tf').value+'.'+selected];
   thisWs.send(JSON.stringify({op:'subscribe',args}));
   if(window.wsHeartbeat)clearInterval(window.wsHeartbeat);
   window.wsHeartbeat=setInterval(()=>{if(ws===thisWs&&thisWs.readyState===WebSocket.OPEN)thisWs.send(JSON.stringify({op:'ping'}))},20000);
+  if(window.wsWatchdog)clearInterval(window.wsWatchdog);
+  window.wsWatchdog=setInterval(()=>{if(ws!==thisWs||thisWs.readyState!==WebSocket.OPEN)return;if(lastWsDataAt&&Date.now()-lastWsDataAt>45000)setConnection('WebSocket is open but market data is stale · last message '+Math.round((Date.now()-lastWsDataAt)/1000)+'s ago. Reconnecting…','error');},15000);
  };
  thisWs.onmessage=e=>{
   if(ws!==thisWs)return;
   let m;try{m=JSON.parse(e.data)}catch{return}
   if(m.op==='subscribe'){
-   if(m.success){setConnection('Connected to Bybit live stream · '+selected+' ticker and '+$('tf').value+'m candles. All-pair prices refresh separately.','ok')}
+   if(m.success){setConnection('Subscription accepted by Bybit · waiting for first ticker or candle message…','connecting')}
    else setConnection('Bybit subscription rejected: '+(m.ret_msg||JSON.stringify(m)),'error');
   }
   if(m.op==='ping')return;
@@ -405,12 +408,13 @@ function connectSocket(){
    let symbol=m.topic.slice(8),old=tickerBySymbol.get(symbol)||{},t={...old,...(Array.isArray(m.data)?m.data[0]:m.data)};
    tickerBySymbol.set(symbol,t);let item=allSymbols.find(x=>x.symbol===symbol);if(item)item.ticker=t;
    if($('pair').value===symbol)paintTicker(t);renderMarketPulse();
-   setConnection('Live Bybit ticker received for '+symbol+' · '+new Date().toLocaleTimeString(),'ok');
+   setConnection('LIVE DATA VERIFIED · Bybit ticker message received for '+symbol+' · '+new Date().toLocaleTimeString(),'ok');
    let existing=signals.get(symbol+'|'+String($('tf').value));if(existing){existing.price=+t.lastPrice;renderSignals()}
    updateOutcomes();
   }
   if(m.topic?.startsWith('kline.')&&m.data){
    lastWsDataAt=Date.now();let symbol=m.topic.split('.').at(-1),k=m.data[m.data.length-1];
+   setConnection('LIVE DATA VERIFIED · Bybit candle message received for '+symbol+' · '+new Date().toLocaleTimeString(),'ok');
    if(k.confirm){scanSymbol(symbol,true);if(symbol===$('pair').value)scanTraderStyles(symbol);}
   }
  };
@@ -420,7 +424,7 @@ function connectSocket(){
  };
  thisWs.onclose=ev=>{
   if(ws!==thisWs)return;
-  ws=null;if(window.wsHeartbeat){clearInterval(window.wsHeartbeat);window.wsHeartbeat=null}
+  ws=null;if(window.wsHeartbeat){clearInterval(window.wsHeartbeat);window.wsHeartbeat=null}if(window.wsWatchdog){clearInterval(window.wsWatchdog);window.wsWatchdog=null}
   $('feedState').textContent='Disconnected';
   setConnection('Bybit WebSocket closed ('+(ev.code||'no code')+'). '+(ev.reason||'No close reason')+'. Retrying…','error');
   if(running)scheduleReconnect();
