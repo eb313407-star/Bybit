@@ -391,7 +391,7 @@ function connectSocket(){
   if(window.wsHeartbeat)clearInterval(window.wsHeartbeat);
   window.wsHeartbeat=setInterval(()=>{if(ws===thisWs&&thisWs.readyState===WebSocket.OPEN)thisWs.send(JSON.stringify({op:'ping'}))},20000);
   if(window.wsWatchdog)clearInterval(window.wsWatchdog);
-  window.wsWatchdog=setInterval(()=>{if(ws!==thisWs||thisWs.readyState!==WebSocket.OPEN)return;if(lastWsDataAt&&Date.now()-lastWsDataAt>45000)setConnection('WebSocket is open but market data is stale · last message '+Math.round((Date.now()-lastWsDataAt)/1000)+'s ago. Reconnecting…','error');},15000);
+  window.wsWatchdog=setInterval(()=>{if(ws!==thisWs||thisWs.readyState!==WebSocket.OPEN)return;const reference=lastWsDataAt||wsOpenedAt;if(reference&&Date.now()-reference>20000){const age=Math.round((Date.now()-reference)/1000);setConnection(lastWsDataAt?'WebSocket market data stale · last message '+age+'s ago. Reconnecting…':'WebSocket opened but no ticker/candle messages arrived within 20s. Check network/stream access; reconnecting…','error');try{thisWs.close(4000,'No market data received')}catch{} }},5000);
  };
  thisWs.onmessage=e=>{
   if(ws!==thisWs)return;
