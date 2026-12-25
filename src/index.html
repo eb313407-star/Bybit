@@ -41,7 +41,7 @@ header{background:#0a1020;border-color:#1b2b42}.wrap{max-width:1100px}.panel,.co
  <div class="setting"><label>EQUITY GAIN TARGET (%)</label><input id="equityTargetPct" type="number" min="0.01" max="20" step="0.01" value="0.50"></div>
  <div class="setting"><label>MAX SPREAD (%)</label><input id="maxSpread" type="number" min="0.01" max="1" step="0.01" value="0.12"></div>
  <div class="setting"><label>MAX ESTIMATED SLIPPAGE (%)</label><input id="maxSlippage" type="number" min="0.01" max="1" step="0.01" value="0.08"></div>
- <div class="setting"><label>SCAN INTERVAL</label><select id="interval"><option value="1">1 minute</option><option value="3" selected>3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option></select></div>
+ <div class="setting"><label>SCAN INTERVAL</label><select id="interval"><option value="1" selected>1 minute</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option></select></div>
 </div></section>
 <section class="panel"><h2>✓ 5-LAYER SIGNAL VALIDATION</h2><div class="layer"><b>L1 · Candle body strength</b><span id="l1">Waiting for scan</span></div><div class="layer"><b>L2 · Closed-candle direction</b><span id="l2">Waiting for scan</span></div><div class="layer"><b>L3 · Trend & retracement</b><span id="l3">Waiting for scan</span></div><div class="layer"><b>L4 · Spread + estimated slippage</b><span id="l4">Waiting for scan</span></div><div class="layer"><b>L5 · Market structure + volume + liquidity</b><span id="l5">Waiting for scan</span></div><p class="muted">A signal is published only when the technical checks align. The score is confluence, not a statistical win probability.</p></section>
 <section class="panel"><h2>◉ BOT CONTROL <span id="statusBadge" class="pill" style="float:right">STOPPED · IDLE</span></h2><div class="bot-actions"><button id="start" class="primary">▶ START BOT</button><button id="stop" class="stop" disabled>■ STOP BOT</button><button id="autoSignals" class="auto-btn">⚡ AUTO SCAN · OFF</button></div><p id="connection" class="muted">Not connected. Press Start Bot to connect to Bybit public linear WebSocket.</p></section>
@@ -578,10 +578,10 @@ async function scan(){
      for(const [k,v] of found)signals.set(k,v);
      renderSignals();renderCrawler();renderSheet();renderMarketPulse();$('active').textContent=signals.size;
     }
-    await sleep(650);
+    await sleep(60);
    }
   }
-  await Promise.all(Array.from({length:3},()=>worker()));
+  await Promise.all(Array.from({length:6},()=>worker()));
   if(!running)return;
   // Also refresh the selected pair's independent timeframes for the four trading styles.
   let higherDone=0;
