@@ -496,7 +496,8 @@ function renderSignals(){let arr=[...signals.values()].filter(x=>['LOW','NORMAL'
 let startInProgress=false;
 async function start(){
  if(running||startInProgress)return;
- startInProgress=true;running=true;setModeButtons();
+ localStorage.setItem('vx18AutoStart','on');
+ startInProgress=true;running=true;setModeButtons();renderMarketPulse();
  $('start').disabled=true;$('stop').disabled=false;
  $('statusBadge').textContent='RUNNING · STARTING';$('status').textContent='● Starting Bybit scanner…';
  setConnection('Loading Bybit market data…','connecting');
@@ -514,6 +515,7 @@ async function start(){
  }finally{startInProgress=false}
 }
 function stop(){
+ localStorage.setItem('vx18AutoStart','off');
  running=false;clearInterval(timer);timer=null;reconnectDelay=2000;closeSocket();
  $('statusBadge').textContent='STOPPED · IDLE';$('start').disabled=false;$('stop').disabled=true;
  $('status').textContent='● Stopped by user';setConnection('Stopped. Press Start Bot to reconnect to Bybit.','wait');renderMarketPulse();
@@ -585,6 +587,6 @@ $('csvExport')?.addEventListener('click',()=>{
  a.href=url;a.download='bybit-signal-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 
-renderStoredHistory();renderSheet();setModeButtons();renderTraderCards();loadMarkets().then(()=>{updateDaily();renderPairDirectory();startTickerRefresh();$('status').textContent='● '+allSymbols.length+' active USDT perpetual pairs loaded · starting automatic live scan';setConnection('Bybit market data loaded. Starting automatic scanner and live WebSocket connection…','connecting');start()}).catch(e=>{$('status').textContent='● Bybit unavailable: '+e.message;setConnection(e.message,'error')});
+renderStoredHistory();renderSheet();setModeButtons();renderTraderCards();loadMarkets().then(()=>{updateDaily();renderPairDirectory();startTickerRefresh();if(localStorage.getItem('vx18AutoStart')!=='off')start();else{$('status').textContent='● '+allSymbols.length+' active USDT perpetual pairs loaded · signal bot OFF';setConnection('Live prices connected. Signal generation is OFF until you press Start Bot.','ok');renderMarketPulse();}}).catch(e=>{$('status').textContent='● Bybit unavailable: '+e.message;setConnection(e.message,'error')});
 renderTraderCards();renderStoredHistory();
 </script></body></html>
