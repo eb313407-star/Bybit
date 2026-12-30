@@ -516,7 +516,7 @@ async function start(){
 function stop(){
  running=false;clearInterval(timer);timer=null;reconnectDelay=2000;closeSocket();
  $('statusBadge').textContent='STOPPED · IDLE';$('start').disabled=false;$('stop').disabled=true;
- $('status').textContent='● Stopped by user';setConnection('Stopped. Press Start Bot to reconnect to Bybit.','wait');
+ $('status').textContent='● Stopped by user';setConnection('Stopped. Press Start Bot to reconnect to Bybit.','wait');renderMarketPulse();
 }
 $('start').type='button';$('stop').type='button';
 $('start').addEventListener('click',e=>{e.preventDefault();void start()});
@@ -542,6 +542,8 @@ function sessionMinutes(zone,now){const parts=new Intl.DateTimeFormat('en-GB',{t
 function updateSessionClocks(){const now=new Date();for(const session of SESSION_CLOCKS){const root=$('session-'+session.id);if(!root)continue;const time=root.querySelector('[data-session-time]');const light=root.querySelector('[data-session-light]');const detail=root.querySelector('[data-session-detail]');time.textContent=new Intl.DateTimeFormat('en-GB',{timeZone:session.zone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(now);const minute=sessionMinutes(session.zone,now),open=session.open*60,close=session.close*60;let state='red',label='🔴 NO TRADING';if(minute>=open&&minute<close){state='green';label='🟢 TRADING SESSION OPEN'}else{const until=(open-minute+1440)%1440;if(until>0&&until<=60){state='yellow';label='🟡 ALMOST TIME'}}light.className='session-light '+state;light.textContent=label;detail.textContent=String(session.open).padStart(2,'0')+':00–'+String(session.close).padStart(2,'0')+':00 · '+session.zone;}
  const london=sessionMinutes('Europe/London',now),ny=sessionMinutes('America/New_York',now);const overlap=london>=480&&london<1020&&ny>=480&&ny<1020;$('sessionOverlap').textContent=overlap?'🟢 LONDON / NEW YORK OVERLAP':'NO LONDON / NEW YORK OVERLAP';}
 updateSessionClocks();setInterval(updateSessionClocks,1000);
+$('marketRefresh')?.addEventListener('click',()=>{refreshAllTickers();renderMarketPulse();if(running&&!busy)void scan();});
+$('marketBotToggle')?.addEventListener('click',()=>{if(running){autoEnabled=false;stop();setModeButtons();}else{autoEnabled=true;if($('autoMode'))$('autoMode').checked=true;setModeButtons();void start();}});
 // VX18 sniper runtime: explicit Bull/Bear mode state, closed-candle validation and protected target tracking.
 let buyEnabled=true, sellEnabled=true, autoEnabled=true;
 function setModeButtons(){
@@ -550,7 +552,7 @@ function setModeButtons(){
  if(sell){sell.classList.toggle('active-sell',sellEnabled);sell.textContent=sellEnabled?'🐻 BEAR · SELL ON':'🐻 BEAR · SELL OFF';sell.onclick=()=>{sellEnabled=!sellEnabled;setModeButtons();if(running)scan()};}
  if(auto){auto.checked=autoEnabled;auto.onchange=()=>{autoEnabled=auto.checked;setModeButtons();if(autoEnabled&&!running)start();else if(running)scan()};}
  const btn=$('autoSignals');
- if(btn){btn.classList.toggle('active-auto',autoEnabled);btn.textContent=autoEnabled?'⚡ AUTO SCAN · ON':'⚡ AUTO SCAN · OFF';btn.onclick=()=>{autoEnabled=!autoEnabled;if($('autoMode'))$('autoMode').checked=autoEnabled;setModeButtons();if(autoEnabled&&!running)start();else if(running)scan();$('status').textContent=autoEnabled?'● AUTO enabled · Bull and Bear signals allowed':'● AUTO disabled · Bull/Bear manual filters active'};}
+ if(btn){btn.classList.toggle('active-auto',running);btn.textContent=running?'⚡ AUTO SCAN · ON':'⚡ AUTO SCAN · OFF';btn.onclick=()=>{if(running){autoEnabled=false;stop();setModeButtons();}else{autoEnabled=true;if($('autoMode'))$('autoMode').checked=true;setModeButtons();void start();}};}
 }
 function renderSheet(){
  const body=$('sheetRows');if(!body)return;
