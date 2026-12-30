@@ -116,13 +116,13 @@ async function api(path){
 function fmt(n){if(!Number.isFinite(n))return '—';return n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toPrecision(5)}
 function compact(n){return Number(n).toLocaleString(undefined,{notation:'compact',maximumFractionDigits:2})}
 function volatilityLabel(v){return v==='LOW'?'Low':v==='NORMAL'?'Normal':'Not recorded'}
-function ema(a,p){let k=2/(p+1),o=[a[0]];for(let i=1;i<a.length;i++)o.push(a[i]*k+o[i-1]*(1-k));return o}
-function rsi(a,p=14){let g=0,l=0;for(let i=a.length-p;i<a.length;i++){let d=a[i]-a[i-1];if(d>0)g+=d;else l-=d}if(g===0&&l===0)return 50;if(l===0)return 100;if(g===0)return 0;return 100-100/(1+g/l)}
+function ema(a,p){if(!Array.isArray(a)||!a.length)return [];const k=2/(p+1),o=[a[0]];for(let i=1;i<a.length;i++)o.push(a[i]*k+o[i-1]*(1-k));return o}
+function rsi(a,p=14){if(!Array.isArray(a)||a.length<=p)return 50;let gain=0,loss=0;for(let i=1;i<=p;i++){const d=a[i]-a[i-1];if(d>0)gain+=d;else loss-=d;}let avgGain=gain/p,avgLoss=loss/p;for(let i=p+1;i<a.length;i++){const d=a[i]-a[i-1],g=Math.max(0,d),l=Math.max(0,-d);avgGain=((p-1)*avgGain+g)/p;avgLoss=((p-1)*avgLoss+l)/p;}if(avgGain===0&&avgLoss===0)return 50;if(avgLoss===0)return 100;if(avgGain===0)return 0;return 100-100/(1+avgGain/avgLoss)}
 function candleMetrics(c){const range=Math.max(0,Number(c.h)-Number(c.l)),body=Math.abs(Number(c.c)-Number(c.o)),upper=Math.max(0,Number(c.h)-Math.max(Number(c.o),Number(c.c))),lower=Math.max(0,Math.min(Number(c.o),Number(c.c))-Number(c.l));return {direction:c.c>c.o?'BULLISH':c.c<c.o?'BEARISH':'DOJI',range,body,upperWick:upper,lowerWick:lower,bodyPct:range?body/range*100:0,upperWickPct:range?upper/range*100:0,lowerWickPct:range?lower/range*100:0}}
 function retracePct(previous,current){const move=Number(previous?.c)-Number(previous?.o);if(!Number.isFinite(move)||Math.abs(move)<1e-12)return 0;return Math.max(0,Math.min(100,Math.abs((Number(current?.c)-Number(previous?.c))/move)*100))}
 function timeframeMs(tf){const n=String(tf);return n==='D'?86400000:n==='W'?604800000:n==='M'?2592000000:(Number(n)||5)*60000}
 function freshClosedCandle(rows,tf){const closed=rows?.at(-2);if(!closed||!Number.isFinite(Number(closed.t)))return false;const age=Date.now()-(Number(closed.t)+timeframeMs(tf));return age>=-timeframeMs(tf)*.1&&age<=Math.max(timeframeMs(tf)*2,90000)}
-function atr(rows,p=14){let tr=[];for(let i=1;i<rows.length;i++){let x=rows[i],q=rows[i-1];tr.push(Math.max(x.h-x.l,Math.abs(x.h-q.c),Math.abs(x.l-q.c)))}return tr.slice(-p).reduce((a,b)=>a+b,0)/Math.min(p,tr.length)}
+function atr(rows,p=14){if(!Array.isArray(rows)||rows.length<=p)return NaN;const tr=[];for(let i=1;i<rows.length;i++){const x=rows[i],q=rows[i-1];tr.push(Math.max(x.h-x.l,Math.abs(x.h-q.c),Math.abs(x.l-q.c)))}if(tr.length<p)return NaN;let value=tr.slice(0,p).reduce((a,b)=>a+b,0)/p;for(let i=p;i<tr.length;i++)value=((p-1)*value+tr[i])/p;return value}
 function swingPoints(rows,kind='high',left=2,right=2){
  const out=[];
  for(let i=left;i<rows.length-right;i++){
@@ -186,24 +186,6 @@ function chartRiskPlan(rows,side,entry,volatility){
   fibConfluence:inFibZone||reclaimed
  };
 }
-function sneakyPivotPlan(rows,side,entry,atrValue){
- // Confirmed liquidity sweep + reclaim using closed candles only. A pivot is not accepted until two right-side bars exist.
- if(!rows||rows.length<35||!Number.isFinite(entry)||!Number.isFinite(atrValue)||atrValue<=0)return null;
- const last=rows.at(-1),prior=rows.at(-2),highs=swingPoints(rows,'high').filter(x=>x.i<rows.length-3),lows=swingPoints(rows,'low').filter(x=>x.i<rows.length-3);
- const pad=atrValue*.08;let stop,tp1,tp2,sweptLevel;
- if(side==='LONG'){
-  const pivot=lows.at(-1);if(!pivot||last.l>=pivot.price||last.c<=pivot.price||last.c<=last.o)return null;
-  sweptLevel=pivot.price;stop=Math.min(last.l,pivot.price)-pad;const risk=entry-stop;if(!(risk>0&&risk<=atrValue*2.5))return null;
-  const targets=highs.filter(x=>x.price>entry).map(x=>x.price).sort((a,b)=>a-b);tp1=targets.find(x=>x-entry>=risk*1.1)||entry+risk*1.25;tp2=targets.find(x=>x>tp1&&x-entry>=risk*1.8)||Math.max(entry+risk*2,entry+(tp1-entry)*1.35);
-  if(tp2<=tp1||tp1-entry<risk*1.05)return null;
-  return {side,entry,stop,tp1,tp2,risk,sweptLevel,source:'Sneaky Pivot · sell-side sweep + reclaim',confirmedAt:last.t};
- }
- const pivot=highs.at(-1);if(!pivot||last.h<=pivot.price||last.c>=pivot.price||last.c>=last.o)return null;
- sweptLevel=pivot.price;stop=Math.max(last.h,pivot.price)+pad;const risk=stop-entry;if(!(risk>0&&risk<=atrValue*2.5))return null;
- const targets=lows.filter(x=>x.price<entry).map(x=>x.price).sort((a,b)=>b-a);tp1=targets.find(x=>entry-x>=risk*1.1)||entry-risk*1.25;tp2=targets.find(x=>x<tp1&&entry-x>=risk*1.8)||Math.min(entry-risk*2,entry-(entry-tp1)*1.35);
- if(tp2>=tp1||entry-tp1<risk*1.05)return null;
- return {side,entry,stop,tp1,tp2,risk,sweptLevel,source:'Sneaky Pivot · buy-side sweep + rejection',confirmedAt:last.t};
-}
 function volumePoc(rows,bins=32){
  const sample=rows.slice(-100),lo=Math.min(...sample.map(x=>x.l)),hi=Math.max(...sample.map(x=>x.h));
  if(!(hi>lo))return {price:sample.at(-1)?.c||0,slope:0};
@@ -216,11 +198,20 @@ function volumePoc(rows,bins=32){
  return {price,slope:center(second)-center(first),step};
 }
 function adxValue(rows,p=14){
+ if(!Array.isArray(rows)||rows.length<p*2+1)return {adx:0,pdi:0,mdi:0};
  const tr=[],plus=[],minus=[];
- for(let i=1;i<rows.length;i++){const a=rows[i],b=rows[i-1],up=a.h-b.h,down=b.l-a.l;tr.push(Math.max(a.h-a.l,Math.abs(a.h-b.c),Math.abs(a.l-b.c)));plus.push(up>down&&up>0?up:0);minus.push(down>up&&down>0?down:0)}
- const dx=[];for(let end=1;end<=tr.length;end++){const begin=Math.max(0,end-p),sum=a=>a.slice(begin,end).reduce((x,y)=>x+y,0),t=sum(tr)||1,pdi=100*sum(plus)/t,mdi=100*sum(minus)/t;dx.push(100*Math.abs(pdi-mdi)/Math.max(pdi+mdi,1e-9))}
- const tail=dx.slice(-p),adx=tail.reduce((x,y)=>x+y,0)/Math.max(1,tail.length),n=Math.min(p,tr.length),sum=a=>a.slice(-n).reduce((x,y)=>x+y,0),t=sum(tr)||1;
- return {adx,pdi:100*sum(plus)/t,mdi:100*sum(minus)/t};
+ for(let i=1;i<rows.length;i++){const a=rows[i],b=rows[i-1],up=a.h-b.h,down=b.l-a.l;tr.push(Math.max(a.h-a.l,Math.abs(a.h-b.c),Math.abs(a.l-b.c)));plus.push(up>down&&up>0?up:0);minus.push(down>up&&down>0?down:0);}
+ let smTR=tr.slice(0,p).reduce((x,y)=>x+y,0),smPlus=plus.slice(0,p).reduce((x,y)=>x+y,0),smMinus=minus.slice(0,p).reduce((x,y)=>x+y,0);
+ const dx=[];
+ for(let i=p-1;i<tr.length;i++){
+  if(i>=p){smTR=smTR-smTR/p+tr[i];smPlus=smPlus-smPlus/p+plus[i];smMinus=smMinus-smMinus/p+minus[i];}
+  const pdi=smTR>0?100*smPlus/smTR:0,mdi=smTR>0?100*smMinus/smTR:0;
+  dx.push(100*Math.abs(pdi-mdi)/Math.max(pdi+mdi,1e-9));
+ }
+ if(dx.length<p)return {adx:0,pdi:0,mdi:0};
+ let adx=dx.slice(0,p).reduce((x,y)=>x+y,0)/p;
+ for(let i=p;i<dx.length;i++)adx=((p-1)*adx+dx[i])/p;
+ return {adx,pdi:smTR>0?100*smPlus/smTR:0,mdi:smTR>0?100*smMinus/smTR:0};
 }
 function lastSafePct(value,price){return Number.isFinite(value)&&Number.isFinite(price)&&price>0?value/price*100:Infinity}
 function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
@@ -256,19 +247,19 @@ function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
  const pocBull=last>=poc.price*.999&&poc.slope>=-a*.05,pocBear=last<=poc.price*1.001&&poc.slope<=a*.05;
  const structureUp=(structure.state==='BULLISH'||structure.bosUp||structure.chochUp)&&!structure.chochDown;
  const structureDown=(structure.state==='BEARISH'||structure.bosDown||structure.chochDown)&&!structure.chochUp;
- const trendStrong=adx.adx>=12;
+ const trendStrong=adx.adx>=18;
  const bullLayers=[bullCandle,trendUp&&trendStrong&&(macdUp||bullCandle),structureUp,pocBull,spreadOK&&slippageOK&&volumeOK];
  const bearLayers=[bearCandle,trendDown&&trendStrong&&(macdDown||bearCandle),structureDown,pocBear,spreadOK&&slippageOK&&volumeOK];
  const longScore=bullLayers.filter(Boolean).length,shortScore=bearLayers.filter(Boolean).length;
  // Require directional trend, momentum, execution quality, safe volatility and at least 3/5 confluence layers.
  // Structure OR POC alignment is required; HIGH/EXTREME volatility is always rejected.
- const longValid=trendUp&&trendStrong&&(macdUp||bullCandle)&&rv>=42&&rv<=80&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&(structureUp||pocBull)&&longScore>=3;
- const shortValid=trendDown&&trendStrong&&(macdDown||bearCandle)&&rv>=20&&rv<=58&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&(structureDown||pocBear)&&shortScore>=3;
+ const longValid=trendUp&&trendStrong&&adx.pdi>adx.mdi&&(macdUp||bullCandle)&&rv>=42&&rv<=75&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&structureUp&&pocBull&&longScore>=4;
+ const shortValid=trendDown&&trendStrong&&adx.mdi>adx.pdi&&(macdDown||bearCandle)&&rv>=25&&rv<=58&&volumeOK&&spreadOK&&slippageOK&&volatilityOK&&structureDown&&pocBear&&shortScore>=4;
  const side=longValid?'LONG':shortValid?'SHORT':'WAIT',layers=longScore>=shortScore?bullLayers:bearLayers;
  const structureLabel=[structure.hh?'HH':null,structure.hl?'HL':null,structure.lh?'LH':null,structure.ll?'LL':null,structure.bosUp?'BOS↑':null,structure.bosDown?'BOS↓':null,structure.chochUp?'CHOCH↑':null,structure.chochDown?'CHOCH↓':null].filter(Boolean).join(' / ')||structure.state;
  const diagnostics={structure:structureLabel,structureState:structure.state,poc:poc.price,pocSlope:poc.slope,trend:trendUp?'BULLISH':trendDown?'BEARISH':'MIXED',adx:adx.adx,spreadPct,estimatedSlippagePct,bodyRatio,bodyPct:cm.bodyPct,upperWickPct:cm.upperWickPct,lowerWickPct:cm.lowerWickPct,retracementPct,closeLocation,volatility,volatilityPct:atrPct,volatilityRatio,timeframe:String(timeframe)};
  if(side==='WAIT')return {side,price:last,rsi:rv,score:0,atr:a,layers,...diagnostics};
- const long=side==='LONG',chartPlan=chartRiskPlan(rows,side,last,a),sneakyPivot=sneakyPivotPlan(rows,side,last,a),riskPlan=sneakyPivot||chartPlan;
+ const long=side==='LONG',chartPlan=chartRiskPlan(rows,side,last,a),riskPlan=chartPlan;
 
  let structuralStop=riskPlan?.stop??(long&&Number.isFinite(structure.lastSwingLow)?structure.lastSwingLow-a*.15:long?last-a*1.5:Number.isFinite(structure.lastSwingHigh)?structure.lastSwingHigh+a*.15:last+a*1.5);
  let riskDistance=long?last-structuralStop:structuralStop-last;
@@ -278,8 +269,8 @@ function analyze(inputRows,market={},timeframe=$('tf')?.value||'5'){
  const tp1=riskPlan?.tp1??last+(long?riskDistance:-riskDistance);
  const tp2=riskPlan?.tp2??last+(long?riskDistance*2:-riskDistance*2);
  const baseScore=Math.round((layers.filter(Boolean).length/5)*100);
- const score=Math.min(99,baseScore+(chartPlan?.fibConfluence?4:0)+(sneakyPivot?5:0));
- return {side,price:last,entry:last,sl:structuralStop,tp1,tp2,rsi:rv,score,atr:a,layers,chartPlan,sneakyPivot,targetSource:sneakyPivot?.source||(chartPlan?'Confirmed swing + Fibonacci':'ATR risk multiple'),...diagnostics};
+ const score=Math.min(99,baseScore+(chartPlan?.fibConfluence?4:0));
+ return {side,price:last,entry:last,sl:structuralStop,tp1,tp2,rsi:rv,score,atr:a,layers,chartPlan,targetSource:chartPlan?'Confirmed swing + Fibonacci':'ATR risk multiple',...diagnostics};
 }
 
 async function loadMarkets(){
@@ -310,17 +301,17 @@ function renderPairDirectory(){
  body.querySelectorAll('tr[data-pair]').forEach(tr=>tr.addEventListener('click',()=>{const sym=tr.dataset.pair;$('pair').value=sym;$('pair').dispatchEvent(new Event('change'))}));
 }
 function finalizeSignal(z,symbol){
- const t=tickerBySymbol.get(symbol),isLong=z.side==='LONG',pivot=z.sneakyPivot&&z.sneakyPivot.side===z.side?z.sneakyPivot:null;
- const entry=pivot?Number(pivot.entry):Number(t?.lastPrice||z.price);let chart=z.chartPlan;
- let risk=pivot?Number(pivot.risk):(chart?(isLong?entry-chart.stop:chart.stop-entry):Math.max(Number(z.atr||entry*.004)*1.5,entry*.002));
- if(!Number.isFinite(risk)||risk<=0||(!pivot&&risk>entry*.02)){chart=null;risk=Math.min(Math.max(Number(z.atr||entry*.004)*1.5,entry*.002),entry*.02);}
+ const t=tickerBySymbol.get(symbol),isLong=z.side==='LONG';
+ const entry=Number(t?.lastPrice||z.price);let chart=z.chartPlan;
+ let risk=chart?(isLong?entry-chart.stop:chart.stop-entry):Math.max(Number(z.atr||entry*.004)*1.5,entry*.002);
+ if(!Number.isFinite(risk)||risk<=0||risk>entry*.02){chart=null;risk=Math.min(Math.max(Number(z.atr||entry*.004)*1.5,entry*.002),entry*.02);}
  const mode=$('targetMode')?.value||'r';let tp1Distance=risk,tp2Distance=risk*2;
- if(mode==='fixed'&&!pivot){const pct=Math.max(.01,Number($('fixedTargetPct')?.value)||.40);tp1Distance=Math.max(risk,entry*pct/100);tp2Distance=tp1Distance*2;}
- if(mode==='equity'&&!pivot){const equity=Math.max(1,Number($('referenceEquity')?.value)||1000),gainPct=Math.max(.01,Number($('equityTargetPct')?.value)||.50),qty=Math.max(.000001,Number($('lotSize')?.value)||.01),desiredMove=(equity*gainPct/100)/qty;tp1Distance=Math.max(risk,Math.min(desiredMove,entry*.05));tp2Distance=tp1Distance*2;z.equityTargetCapped=desiredMove>entry*.05;}
- z.price=entry;z.entry=entry;z.riskDistance=risk;z.sl=pivot?pivot.stop:(chart?chart.stop:entry+(isLong?-risk:risk));
- z.tp1=pivot?pivot.tp1:(mode==='r'&&chart?(isLong?Math.max(chart.tp1,entry+risk):Math.min(chart.tp1,entry-risk)):entry+(isLong?tp1Distance:-tp1Distance));
- z.tp2=pivot?pivot.tp2:(mode==='r'&&chart?(isLong?Math.max(chart.tp2,entry+risk*2):Math.min(chart.tp2,entry-risk*2)):entry+(isLong?tp2Distance:-tp2Distance));
- z.targetSource=pivot?pivot.source:(chart?'Confirmed swing + Fibonacci':'ATR risk multiple');z.signalAt=Date.now();z.sideLabel=isLong?'🐂 BULL · BUY':'🐻 BEAR · SELL';z.targetMode=pivot?'sneaky-pivot':mode;return z;
+ if(mode==='fixed'){const pct=Math.max(.01,Number($('fixedTargetPct')?.value)||.40);tp1Distance=Math.max(risk,entry*pct/100);tp2Distance=tp1Distance*2;}
+ if(mode==='equity'){const equity=Math.max(1,Number($('referenceEquity')?.value)||1000),gainPct=Math.max(.01,Number($('equityTargetPct')?.value)||.50),qty=Math.max(.000001,Number($('lotSize')?.value)||.01),desiredMove=(equity*gainPct/100)/qty;tp1Distance=Math.max(risk,Math.min(desiredMove,entry*.05));tp2Distance=tp1Distance*2;z.equityTargetCapped=desiredMove>entry*.05;}
+ z.price=entry;z.entry=entry;z.riskDistance=risk;z.sl=chart?chart.stop:entry+(isLong?-risk:risk);
+ z.tp1=mode==='r'&&chart?(isLong?Math.max(chart.tp1,entry+risk):Math.min(chart.tp1,entry-risk)):entry+(isLong?tp1Distance:-tp1Distance);
+ z.tp2=mode==='r'&&chart?(isLong?Math.max(chart.tp2,entry+risk*2):Math.min(chart.tp2,entry-risk*2)):entry+(isLong?tp2Distance:-tp2Distance);
+ z.targetSource=chart?'Confirmed swing + Fibonacci':'ATR risk multiple';z.signalAt=Date.now();z.sideLabel=isLong?'🐂 BULL · BUY':'🐻 BEAR · SELL';z.targetMode=mode;return z;
 }
 function paintTicker(t){let s=$('pair').value;let pct=Number(t.price24hPcnt)*100;$('livePrice').textContent=s+' · '+fmt(+t.lastPrice);$('change24').textContent=(pct>=0?'+':'')+pct.toFixed(2)+'%';$('change24').className=pct>=0?'positive':'negative';$('highlow').textContent=fmt(+t.highPrice24h)+' / '+fmt(+t.lowPrice24h);$('volume24').textContent=compact(+t.volume24h)+' '+s.replace('USDT','');$('funding').textContent=t.fundingRate!=null?(Number(t.fundingRate)*100).toFixed(4)+'%':'—';$('dailyTurnover').textContent=fmt(+t.lastPrice)+' USDT';$('last').textContent=new Date().toLocaleTimeString()}
 function setConnection(message,state='wait'){
@@ -416,20 +407,20 @@ function updateOutcomes(){
  if(changed)saveRecords();else renderPerformance();renderTraderCards();
 }
 function recordSignal(z,t,timeframe=$('tf').value){if(!z||!['LOW','NORMAL'].includes(String(z.volatility||'').toUpperCase()))return;let key=z.symbol+'-'+timeframe+'-'+z.side+'-'+t;if(seen.has(key))return;seen.add(key);
-let rec={id:key,symbol:z.symbol,side:z.side,entry:z.entry,sl:z.sl,tp1:z.tp1,tp2:z.tp2,score:z.score,volatility:z.volatility,volatilityPct:z.volatilityPct,volatilityRatio:z.volatilityRatio,result:'PENDING',createdAt:Date.now(),candleTime:t,signalAt:Date.now(),timeframe:String(timeframe),spreadPct:z.spreadPct,estimatedSlippagePct:z.estimatedSlippagePct,targetSource:z.targetSource,sneakyPivot:z.sneakyPivot||null};tradeRecords.push(rec);saveRecords();renderSheet();renderPositionCards();notifySignal(z,timeframe);
+let rec={id:key,symbol:z.symbol,side:z.side,entry:z.entry,sl:z.sl,tp1:z.tp1,tp2:z.tp2,score:z.score,volatility:z.volatility,volatilityPct:z.volatilityPct,volatilityRatio:z.volatilityRatio,result:'PENDING',createdAt:Date.now(),candleTime:t,signalAt:Date.now(),timeframe:String(timeframe),spreadPct:z.spreadPct,estimatedSlippagePct:z.estimatedSlippagePct,targetSource:z.targetSource,};tradeRecords.push(rec);saveRecords();renderSheet();renderPositionCards();notifySignal(z,timeframe);
 let d=document.createElement('div');d.className='item';d.dataset.record=key;d.innerHTML=`<strong><span class="tag ${z.side.toLowerCase()}">${z.side==='LONG'?'🐂 BULL · BUY':'🐻 BEAR · SELL'}</span> ${z.symbol} · <span class="result">PENDING</span></strong><small>${new Date(rec.createdAt).toLocaleString()} · Entry ${fmt(z.entry)} · SL ${fmt(z.sl)} · TP1 ${fmt(z.tp1)} · TP2 ${fmt(z.tp2)} · Score ${z.score}% · Spread ${Number.isFinite(z.spreadPct)?z.spreadPct.toFixed(3)+'%':'n/a'} · Est. slippage ${Number.isFinite(z.estimatedSlippagePct)?z.estimatedSlippagePct.toFixed(3)+'%':'n/a'} · Volatility: ${z.volatility==='LOW'?'Low':'Normal'}</small>`;$('history').prepend(d);while($('history').children.length>100)$('history').lastChild.remove()}
 function renderStoredHistory(){let box=$('history');box.innerHTML='';for(let r of tradeRecords.slice(-100).reverse()){let d=document.createElement('div');d.className='item';d.dataset.record=r.id;d.innerHTML=`<strong><span class="tag ${r.side.toLowerCase()}">${r.side==='LONG'?'🐂 BULL · BUY':'🐻 BEAR · SELL'}</span> ${r.symbol} · <span class="result">${r.result==='TP1'?'TP1 HIT':r.result==='TP2'?'TP2 HIT':r.result==='SL'?'STOP LOSS':r.result==='EXPIRED'?'EXPIRED':'PENDING'}</span></strong><small>${new Date(r.createdAt).toLocaleString()} · Entry ${fmt(r.entry)} · SL ${fmt(r.sl)} · TP1 ${fmt(r.tp1)} · TP2 ${fmt(r.tp2)} · Score ${r.score}% · Volatility: ${volatilityLabel(r.volatility)}</small>`;box.append(d)}if(!tradeRecords.length)box.innerHTML='<div class="muted">New signals will appear here.</div>';renderPerformance();renderPositionCards()}
 const TRADER_STYLES=[{id:'scalper',name:'Scalper',tf:'5',label:'5m'},{id:'swing',name:'Swing',tf:'60',label:'1h'},{id:'day',name:'Day trader',tf:'15',label:'15m'},{id:'position',name:'Position',tf:'D',label:'24h'}];
 let traderSignals=new Map(),traderVolatility=new Map(),traderScanBusy=false;
-function traderConfidence(z){return Math.min(99,Math.max(50,Math.round(z.score*0.92+Math.min(7,Math.abs(z.rsi-50)*0.18))));}
+function traderConfidence(z){return Math.max(0,Math.min(100,Number(z.score)||0));}
 function recordTraderSignal(z,style){
  if(!z||!['LOW','NORMAL'].includes(String(z.volatility||'').toUpperCase()))return;
  const key=`${z.symbol}-${style.id}-${z.side}-${Math.round(z.entry*1e8)}-${Math.floor(Date.now()/60000)}`;
  if(seen.has(key))return;seen.add(key);
- const rec={id:key,symbol:z.symbol,side:z.side,entry:z.entry,sl:z.sl,tp1:z.tp1,tp2:z.tp2,score:z.score,confidence:traderConfidence(z),volatility:z.volatility,volatilityPct:z.volatilityPct,volatilityRatio:z.volatilityRatio,result:'PENDING',createdAt:Date.now(),timeframe:style.tf,traderType:style.name,spreadPct:z.spreadPct,estimatedSlippagePct:z.estimatedSlippagePct,targetSource:z.targetSource,sneakyPivot:z.sneakyPivot||null};
+ const rec={id:key,symbol:z.symbol,side:z.side,entry:z.entry,sl:z.sl,tp1:z.tp1,tp2:z.tp2,score:z.score,confidence:traderConfidence(z),volatility:z.volatility,volatilityPct:z.volatilityPct,volatilityRatio:z.volatilityRatio,result:'PENDING',createdAt:Date.now(),timeframe:style.tf,traderType:style.name,spreadPct:z.spreadPct,estimatedSlippagePct:z.estimatedSlippagePct,targetSource:z.targetSource,};
  tradeRecords.push(rec);saveRecords();renderSheet();renderPositionCards();
  const d=document.createElement('div');d.className='item';d.dataset.record=key;
- d.innerHTML=`<strong>${style.name} · <span class="tag ${z.side.toLowerCase()}">${z.side==='LONG'?'🐂 BULL · BUY':'🐻 BEAR · SELL'}</span> ${z.symbol} · <span class="result">PENDING</span></strong><small>${new Date(rec.createdAt).toLocaleString()} · ${style.label} · Entry ${fmt(z.entry)} · TP1 ${fmt(z.tp1)} · TP2 ${fmt(z.tp2)} · SL ${fmt(z.sl)} · Confidence ${rec.confidence}% · Volatility: ${rec.volatility==='LOW'?'Low':'Normal'} · Expires in 36h</small>`;
+ d.innerHTML=`<strong>${style.name} · <span class="tag ${z.side.toLowerCase()}">${z.side==='LONG'?'🐂 BULL · BUY':'🐻 BEAR · SELL'}</span> ${z.symbol} · <span class="result">PENDING</span></strong><small>${new Date(rec.createdAt).toLocaleString()} · ${style.label} · Entry ${fmt(z.entry)} · TP1 ${fmt(z.tp1)} · TP2 ${fmt(z.tp2)} · SL ${fmt(z.sl)} · Confluence ${rec.confidence}% · Volatility: ${rec.volatility==='LOW'?'Low':'Normal'} · Expires in 36h</small>`;
  $('history').prepend(d);while($('history').children.length>100)$('history').lastChild.remove();
 }
 function traderStats(st,symbol){
@@ -452,7 +443,7 @@ function renderTraderCards(){
   if(!z)return `<article class="trader-card"><div class="trader-top"><h3>${st.name}</h3><span class="trade-dir">WAIT</span></div><div class="trade-meta">All eligible pairs · ${st.label} · No validated setup yet</div>${volLabel}<div class="trade-entry">—</div><div class="trade-levels"><span>TP1 —</span><span>TP2 —</span><span>SL —</span></div><div class="trade-meta">Waiting for closed-candle structure confirmation.</div>${performance}</article>`;
   const buy=z.side==='LONG',conf=traderConfidence(z),rr=(Math.abs(z.tp2-z.entry)/Math.max(.00000001,Math.abs(z.entry-z.sl))).toFixed(2);
   const status=rec?rec.result:'Signal awaiting tracking';
-  return `<article class="trader-card"><div class="trader-top"><h3>${st.name}</h3><span class="trade-dir ${buy?'buy':''}">${buy?'BUY 🐂':'SELL 🐻'}</span></div><div class="trade-meta">All eligible pairs · ${st.label} · confidence ${conf}%</div>${volLabel}<div class="trade-entry">Entry ${fmt(z.entry)}</div><div class="trade-levels"><span class="positive">TP1 ${fmt(z.tp1)}</span><span class="positive">TP2 ${fmt(z.tp2)}</span><span class="negative">SL ${fmt(z.sl)}</span></div><div class="trade-meta">${z.structure||'EMA trend + RSI + MACD + volume + liquidity'} · ${z.targetSource||'Market structure'} · FIB ${z.chartPlan?.fibZone||'—'} · POC ${fmt(z.poc)} · ADX ${Number(z.adx||0).toFixed(1)} · ${buy?'Higher highs / higher lows':'Lower highs / lower lows'}</div><div class="trade-stat">SL ${fmt(Math.abs(z.entry-z.sl))} away · RR 1:${rr} · Latest ${status}</div>${performance}</article>`;
+  return `<article class="trader-card"><div class="trader-top"><h3>${st.name}</h3><span class="trade-dir ${buy?'buy':''}">${buy?'BUY 🐂':'SELL 🐻'}</span></div><div class="trade-meta">All eligible pairs · ${st.label} · confluence score ${conf}%</div>${volLabel}<div class="trade-entry">Entry ${fmt(z.entry)}</div><div class="trade-levels"><span class="positive">TP1 ${fmt(z.tp1)}</span><span class="positive">TP2 ${fmt(z.tp2)}</span><span class="negative">SL ${fmt(z.sl)}</span></div><div class="trade-meta">${z.structure||'EMA trend + RSI + MACD + volume + liquidity'} · ${z.targetSource||'Market structure'} · FIB ${z.chartPlan?.fibZone||'—'} · POC ${fmt(z.poc)} · ADX ${Number(z.adx||0).toFixed(1)} · ${buy?'Higher highs / higher lows':'Lower highs / lower lows'}</div><div class="trade-stat">SL ${fmt(Math.abs(z.entry-z.sl))} away · RR 1:${rr} · Latest ${status}</div>${performance}</article>`;
  }).join('');
  const perf=$('traderPerformance');if(perf){perf.innerHTML=TRADER_STYLES.map(st=>{const q=traderStats(st,null);return `<article class="trader-card"><div class="trader-top"><h3>${st.name} · Performance</h3><span class="trade-dir">${st.label}</span></div><div class="trader-performance"><div><small>TP reached</small><b class="positive">${q.wins}</b></div><div><small>SL</small><b class="negative">${q.losses}</b></div><div><small>Open</small><b>${q.pending}</b></div><div><small>Win rate*</small><b>${q.rate}</b></div></div><div class="trade-stat">${q.tp2} TP2 · ${q.expired} expired · ${q.records.length} tracked</div></article>`}).join('')}
 }
